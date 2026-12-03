@@ -1,10 +1,60 @@
 {
   "pluginAlias": "xiaomifan",
   "pluginType": "platform",
+  "customUi": true,
   "singular": true,
   "headerDisplay": "Homebridge plugin for Xiaomi Fans",
   "footerDisplay": "For a detailed description, see the [README](https://github.com/merdok/homebridge-xiaomi-fan#platform-configuration-fields)",
   "schema": {
+    "cloudAccount": {
+      "title": "Xiaomi Cloud account (optional)",
+      "type": "object",
+      "properties": {
+        "username": {
+          "title": "Account name",
+          "type": "string"
+        },
+        "password": {
+          "title": "Account password",
+          "type": "string",
+          "x-schema-form": {
+            "type": "password"
+          }
+        },
+        "region": {
+          "title": "Account region",
+          "type": "string",
+          "default": "sg",
+          "enum": [
+            "cn",
+            "de",
+            "ru",
+            "sg",
+            "tw",
+            "us"
+          ]
+        }
+      }
+    },
+    "matterRooms": {
+      "title": "MatterDesk rooms (optional)",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "title": "Stable room ID",
+            "type": "string",
+            "required": true
+          },
+          "label": {
+            "title": "Room name",
+            "type": "string",
+            "required": true
+          }
+        }
+      }
+    },
     "devices": {
       "title": "Devices",
       "type": "array",
@@ -29,9 +79,10 @@
           },
           "token": {
             "title": "Fan device token",
-            "description": "The token of your fan.",
+            "description": "The local device token. If blank, Xiaomi Cloud lookup requires this fan’s device ID and a configured account.",
             "type": "string",
-            "required": true
+            "x-schema-form": { "type": "password" },
+            "required": false
           },
           "deviceId": {
             "title": "Fan device id",

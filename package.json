@@ -1,6 +1,6 @@
 {
   "name": "@linanw/homebridge-xiaomi-fan",
-  "version": "1.5.9",
+  "version": "1.6.0-beta.1",
   "description": "Homebridge plugin for Xiaomi Smartmi Fans",
   "main": "index.js",
   "engines": {
@@ -16,25 +16,35 @@
     "mi",
     "zhimi",
     "dmaker",
-    "homekit"
+    "supports-hap",
+    "supports-matter"
   ],
   "author": "merdok",
   "funding": {
-    "type" : "paypal",
-    "url" : "https://paypal.me/merdokdev"
+    "type": "paypal",
+    "url": "https://paypal.me/merdokdev"
   },
   "license": "MIT",
   "dependencies": {
+    "@homebridge/plugin-ui-utils": "^1.0.3",
     "miio": "^0.15.6",
     "mkdirp": "^0.5.1",
     "node-mihome": "^0.0.32"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/merdok/homebridge-xiaomi-fan.git"
+    "url": "git+https://github.com/linanw/homebridge-xiaomi-fan.git"
   },
   "bugs": {
-    "url": "https://github.com/merdok/homebridge-xiaomi-fan/issues"
+    "url": "https://github.com/linanw/homebridge-xiaomi-fan/issues"
   },
-  "homepage": "https://github.com/merdok/homebridge-xiaomi-fan#readme"
+  "homepage": "https://github.com/linanw/homebridge-xiaomi-fan#readme",
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "test": "node --test test/metadata.test.mjs",
+    "test:tarball": "node test/tarball-smoke.cjs",
+    "build": "node --check index.js && node --check lib/matter.mjs && node --check lib/cloud-token.js && node --check homebridge-ui/server.js"
+  }
 }

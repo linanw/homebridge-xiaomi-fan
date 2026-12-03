@@ -1,0 +1,47 @@
+<section aria-labelledby="network-title" class="mb-4">
+  <div class="d-flex flex-wrap align-items-center justify-content-between mb-2">
+    <h4 class="mb-1" id="network-title">Device ID and network information</h4>
+    <button id="network-refresh" class="btn btn-outline-primary btn-sm" type="button">Refresh</button>
+  </div>
+  <p id="network-status" class="text-muted mb-2" role="status"></p>
+  <div class="table-responsive">
+    <table id="network-table" class="table table-sm" aria-labelledby="network-title" hidden>
+      <thead><tr><th scope="col">Device</th><th scope="col">Xiaomi device ID</th><th scope="col">IP address</th><th scope="col">MAC address</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</section>
+<script>
+  (() => {
+    const status = document.getElementById('network-status');
+    const table = document.getElementById('network-table');
+    const refresh = document.getElementById('network-refresh');
+
+    async function loadInventory() {
+      refresh.disabled = true;
+      status.textContent = 'Loading devices…';
+      table.hidden = true;
+      const body = table.tBodies[0];
+      body.replaceChildren();
+      try {
+        const rows = await homebridge.request('/device-network');
+        for (const device of rows) {
+          const row = body.insertRow();
+          for (const field of ['name', 'id', 'ip', 'mac']) {
+            row.insertCell().textContent = device[field] || 'Not available';
+          }
+        }
+        table.hidden = rows.length === 0;
+        status.textContent = rows.length ? '' : 'No fans configured.';
+      } catch (error) {
+        status.textContent = 'Could not load device information.';
+      } finally {
+        refresh.disabled = false;
+      }
+    }
+
+    homebridge.showSchemaForm();
+    refresh.addEventListener('click', loadInventory);
+    loadInventory();
+  })();
+</script>

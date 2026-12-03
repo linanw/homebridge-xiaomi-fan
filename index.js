@@ -2,12 +2,13 @@ const fs = require('fs');
 const mkdirp = require('mkdirp');
 const FanController = require('./lib/FanController.js');
 const Events = require('./lib/Events.js');
+const { resolveCloudTokens, tokenPattern } = require('./lib/cloud-token');
 
 let Service, Characteristic, Homebridge, Accessory;
 
-const PLUGIN_NAME = 'homebridge-xiaomi-fan';
+const PLUGIN_NAME = require('./package.json').name;
 const PLATFORM_NAME = 'xiaomifan';
-const PLUGIN_VERSION = '1.5.9';
+const PLUGIN_VERSION = require('./package.json').version;
 
 // General constants
 const BATTERY_LOW_THRESHOLD = 20;
@@ -22,7 +23,7 @@ module.exports = function (homebridge) {
 };
 
 class xiaomiFanDevice {
-  constructor(log, config, api, token) {
+  constructor(log, config, api) {
     this.log = log;
     this.api = api;
 
@@ -40,9 +41,13 @@ class xiaomiFanDevice {
     // configuration
     this.name = config['name'];
     this.ip = config['ip'];
-    this.token = token;
+    this.token = config['token'];
     this.deviceId = config['deviceId'];
     this.model = config['model'];
+    this.matterRooms = Array.isArray(config.matterRooms) ? config.matterRooms : [];
+    this.reportedMatter = false;
+    this.matterEndpoint = undefined;
+    this.api.on('shutdown', () => this.matterEndpoint && this.matterEndpoint.stop());
     this.pollingInterval = config['pollingInterval'] || 5;
     this.pollingInterval = this.pollingInterval * 1000;
     this.prefsDir = config['prefsDir'] || api.user.storagePath() + '/.xiaomiFan/';
@@ -136,19 +141,43 @@ class xiaomiFanDevice {
       this.updateInformationService();
       // save fan information
       this.saveFanInfo();
+      this.refreshMatter(false);
     });
+
+    fanController.on(Events.FAN_INFORMATION_UPDATED, () => this.saveFanInfo());
 
     fanController.on(Events.FAN_DISCONNECTED, (fanDevice) => {
       this.updateFanStatus();
+      this.refreshMatter(false);
     });
+
+    fanController.on(Events.FAN_PROPERTIES_REPORTED, () => this.refreshMatter(true));
 
     fanController.on(Events.FAN_PROPERTIES_UPDATED, (fanDevice) => {
       this.updateFanStatus();
     });
 
     fanController.connectToFan();
+    this.refreshMatter(false);
   }
 
+
+  refreshMatter(reported) {
+    if (!this.api.matter || !this.fanDevice) return;
+    if (reported) this.reportedMatter = true;
+    if (this.matterEndpoint) {
+      this.matterEndpoint.report(reported);
+    } else if (!this.matterRegistration) {
+      const id = this.fanDevice.getDeviceId() || this.cachedFanInfo.deviceId;
+      if (!id) return;
+      this.matterRegistration = import('./lib/matter.mjs').then(({registerFan}) => registerFan(this, String(id)))
+        .then(endpoint => {
+          this.matterEndpoint = endpoint;
+          return endpoint.report(this.reportedMatter);
+        }).catch(() => this.logWarn('Could not register the Xiaomi fan with Matter.'))
+        .finally(() => { this.matterRegistration = undefined; });
+    }
+  }
 
   /*----------========== SETUP SERVICES ==========----------*/
 
@@ -157,7 +186,7 @@ class xiaomiFanDevice {
     this.UUID = Homebridge.hap.uuid.generate(this.token + this.ip + PLATFORM_NAME);
 
     // prepare the fan accessory
-    this.fanAccesory = new Accessory(this.name, this.UUID, Homebridge.hap.Accessory.Categories.FAN);
+    this.fanAccesory = new Accessory(this.name, this.UUID, (Homebridge.hap.Categories || Homebridge.hap.Accessory.Categories).FAN);
 
     // prepare accessory services
     if (this.fanDevice) {
@@ -165,6 +194,7 @@ class xiaomiFanDevice {
     }
 
     this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [this.fanAccesory]);
+    this.refreshMatter(false);
   }
 
   setupAccessoryServices() {
@@ -1027,17 +1057,25 @@ class xiaomiFanDevice {
   }
 
   saveFanInfo() {
-    // save model name and deviceId
-    if (this.fanDevice) {
-      this.cachedFanInfo.model = this.fanDevice.getFanModel();
-      this.cachedFanInfo.deviceId = this.fanDevice.getDeviceId();
-      fs.writeFile(this.fanInfoFile, JSON.stringify(this.cachedFanInfo), (err) => {
-        if (err) {
-          this.logDebug('Error occured could not write fan model info %s', err);
-        } else {
-          this.logDebug('Successfully saved fan info!');
-        }
-      });
+    if (!this.fanDevice) {
+      return;
+    }
+    const info = this.fanDevice.getFanInfo();
+    const next = {
+      model: this.fanDevice.getFanModel(),
+      deviceId: this.fanDevice.getDeviceId(),
+      mac: (info && info.mac) || this.cachedFanInfo.mac,
+    };
+    if (JSON.stringify(next) === JSON.stringify(this.cachedFanInfo)) {
+      return;
+    }
+    const temp = `${this.fanInfoFile}.${process.pid}.tmp`;
+    try {
+      fs.writeFileSync(temp, JSON.stringify(next), { mode: 0o600 });
+      fs.renameSync(temp, this.fanInfoFile);
+      this.cachedFanInfo = next;
+    } catch (err) {
+      this.logDebug('Could not write fan information (%s)', err.code);
     }
   }
 
@@ -1133,7 +1171,7 @@ class xiaomiFanPlatform {
        */
       this.api.on("didFinishLaunching", () => {
         this.removeAccessories(); // remove all cached devices, we do not want to use cache for now, maybe in future?
-        this.initDevices();
+        this.initDevices().catch(() => this.log.error("Could not initialize Xiaomi Fan devices."));
       });
     }
 
@@ -1150,41 +1188,26 @@ class xiaomiFanPlatform {
 
   // ------------ CUSTOM METHODS ------------
 
-  initDevices() {
-    this.log.info('Init - initializing devices');
-
-    // read from config.devices
-    if (this.config.devices && Array.isArray(this.config.devices)) {
-      for (let device of this.config.devices) {
-        if (device) {
-          getToken('', '', 'sg', '').then((token) => {
-            new xiaomiFanDevice(this.log, device, this.api, token);
-          }
-          );
-        }
+  async initDevices() {
+    const fans = [this.config.devices, this.config.fans].filter(Array.isArray).flat().filter(Boolean);
+    const needsToken = fans.filter(fan => !fan.token && fan.deviceId);
+    const ids = [...new Set(needsToken.map(fan => String(fan.deviceId)))];
+    let tokens = {};
+    if (ids.length) {
+      try {
+        tokens = await resolveCloudTokens(this.config.cloudAccount, ids);
+      } catch (error) {
+        this.log.warn(error.message);
       }
-    } else if (this.config.devices) {
-      this.log.info('The devices property is not of type array. Cannot initialize. Type: %s', typeof this.config.devices);
     }
-
-    // also read from config.fans
-    if (this.config.fans && Array.isArray(this.config.fans)) {
-      for (let fan of this.config.fans) {
-        if (fan) {
-          new xiaomiFanDevice(this.log, fan, this.api);
-        }
+    for (const fan of fans) {
+      const token = fan.token || tokens[String(fan.deviceId)];
+      if (typeof token !== 'string' || !tokenPattern.test(token)) {
+        this.log.warn('A configured Xiaomi fan has no usable token. Set a device token or a Xiaomi Cloud account and device ID.');
+        continue;
       }
-    } else if (this.config.fans) {
-      this.log.info('The fans property is not of type array. Cannot initialize. Type: %s', typeof this.config.fans);
+      new xiaomiFanDevice(this.log, { ...fan, token, matterRooms: this.config.matterRooms }, this.api);
     }
-
-    if (!this.config.devices && !this.config.fans) {
-      this.log.info('-------------------------------------------');
-      this.log.info('Init - no fan configuration found');
-      this.log.info('Missing devices or fans in your platform config');
-      this.log.info('-------------------------------------------');
-    }
-
   }
 
   removeAccessories() {
@@ -1200,18 +1223,4 @@ class xiaomiFanPlatform {
   }
 
 
-}
-
-async function getToken(username, password, country, deviceId) {
-  const mihome = require('node-mihome');
-  await mihome.miCloudProtocol.login(username, password);
-  console.log('Logged in');
-  const options = { country: country }; // 'ru', 'us', 'tw', 'sg', 'cn', 'de' (Default: 'cn')
-  const devices = await mihome.miCloudProtocol.getDevices([deviceId], options);
-  if (!devices[0]) {
-    console.log('Device not found');
-    return;
-  }
-  console.log('Device found');
-  return devices[0].token;
 }

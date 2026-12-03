@@ -97,7 +97,11 @@ Example configuration:
 ```
 
 ### Token
-For the plugin to work the device token is required. For methods on how to find the token refer to this guide [obtaining mi device token](https://github.com/jghaanstra/com.xiaomi-miio/blob/master/docs/obtain_token.md).
+In Homebridge plugin settings, **Device ID and network information** shows each configured fan, its Xiaomi device ID, IP address and the MAC address when reported by the fan. Select **Refresh** to read the latest saved information. The normal settings form remains available. Configure a token for each fan using that fan’s own Xiaomi device token.
+
+A device token is preferred. When omitted, configure the fan's Xiaomi device ID and the optional Xiaomi Cloud account and region in the platform's Homebridge settings. Keep account passwords and tokens in the local Homebridge configuration. For token retrieval instructions see [obtaining a Mi device token](https://github.com/jghaanstra/com.xiaomi-miio/blob/master/docs/obtain_token.md).
+
+Homebridge 2.4 and newer can publish the fan to Matter when Matter is enabled on its bridge. The MatterDesk editor can synchronize the plugin's canonical name and local room profile with a bound and authorized Apple Home companion. Room choices come from `matterRooms`, an optional list of distinct stable `key` and visible `label` values.
 
 You can also use this tool to easily retrieve the token: [Xiaomi Cloud Tokens Extractor](https://github.com/PiotrMachowski/Xiaomi-cloud-tokens-extractor).
 
