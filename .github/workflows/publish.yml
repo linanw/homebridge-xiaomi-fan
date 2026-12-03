@@ -2,6 +2,7 @@ name: Publish to npm
 
 on:
   push:
+    branches: [master]
     tags: ['v[0-9]*']
   workflow_dispatch:
 
@@ -10,7 +11,7 @@ permissions:
 
 jobs:
   verify:
-    if: github.repository == 'linanw/homebridge-xiaomi-fan' && github.ref_type == 'tag'
+    if: github.repository == 'linanw/homebridge-xiaomi-fan'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -33,7 +34,7 @@ jobs:
           const p = require('./package.json');
           if (p.name !== '@linanw/homebridge-xiaomi-fan' || p.publishConfig?.access !== 'public' ||
               p.repository?.url !== 'git+https://github.com/linanw/homebridge-xiaomi-fan.git' ||
-              process.env.GITHUB_REF_NAME !== 'v' + p.version) throw Error('Tag and fork manifest must match');
+              (process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME !== 'v' + p.version)) throw Error('Tag and fork manifest must match');
           const tag = p.version.includes('-') ? 'beta' : 'latest';
           fs.appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + p.version + '\ndist_tag=' + tag + '\n');
           NODE
@@ -57,6 +58,7 @@ jobs:
           if-no-files-found: error
 
   publish:
+    if: github.ref_type == 'tag'
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -100,6 +102,7 @@ jobs:
           exit 1
 
   verify-public-install:
+    if: github.ref_type == 'tag'
     needs: [verify, publish]
     runs-on: ubuntu-latest
     steps:
@@ -116,6 +119,7 @@ jobs:
           test "$(jq -r .version "$install_dir/node_modules/@linanw/homebridge-xiaomi-fan/package.json")" = "$VERSION"
 
   release:
+    if: github.ref_type == 'tag'
     needs: verify
     runs-on: ubuntu-latest
     permissions:
